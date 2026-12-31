@@ -12,6 +12,7 @@ import optparse
 import os
 import re
 import shutil
+import sqlite3
 import subprocess
 import sys
 import time
@@ -241,11 +242,33 @@ def colorize_status(status):
 
 def restore_coverage_file(path, package):
     # restore .coverage if it exists, needed for coveralls
-    if os.path.exists(path):
+    if not os.path.exists(path):
+        return
+
+    package_path = os.path.realpath(os.path.join(PACKAGES_DIR_PATH, package))
+    target = os.path.join(os.getcwd(), ".coverage")
+    with open(path, 'rb') as f:
+        is_sqlite = f.read(16) == b'SQLite format 3\x00'
+
+    if is_sqlite:
+        # coverage >= 5 stores a binary database, so rewrite the paths with SQL
+        shutil.copyfile(path, target)
+        prefix = package_path + os.sep
+        db = sqlite3.connect(target)
+        try:
+            with db:
+                db.execute(
+                    "UPDATE file SET path = ? || substr(path, ?) "
+                    "WHERE substr(path, 1, ?) = ?",
+                    (os.getcwd() + os.sep, len(prefix) + 1, len(prefix), prefix),
+                )
+        finally:
+            db.close()
+    else:
         with open(path, 'r') as f:
             txt = f.read()
-        txt = txt.replace(os.path.realpath(os.path.join(PACKAGES_DIR_PATH, package)), os.getcwd())
-        with open(os.path.join(os.getcwd(), ".coverage"), "w") as f:
+        txt = txt.replace(package_path, os.getcwd())
+        with open(target, "w") as f:
             f.write(txt)
 
 
